@@ -13,17 +13,21 @@ import (
 
 var attemptColumns = []string{"id", "provider", "provider_tx_id", "status", "amount"}
 
-// expectAttempt scripts expireOne's lookup of orderID's latest payment
-// attempt (amount 10, matching orderLockRows' total).
+// openedAttemptsQuery matches expireOne's lookup of the attempts to verify.
+var openedAttemptsQuery = regexp.QuoteMeta("provider_tx_id IS NOT NULL AND status IN ('pending', 'cancelled')")
+
+// expectAttempt scripts that lookup returning one attempt (amount 10,
+// matching orderLockRows' total).
 func expectAttempt(mock sqlmock.Sqlmock, orderID, paymentID, provider, externalID string, status Status) {
-	mock.ExpectQuery(regexp.QuoteMeta("FROM payments WHERE order_id = $1")).
+	mock.ExpectQuery(openedAttemptsQuery).
 		WithArgs(orderID).
 		WillReturnRows(sqlmock.NewRows(attemptColumns).AddRow(paymentID, provider, externalID, string(status), 10.0))
 }
 
-// expectNoAttempt scripts the same lookup finding no payments row.
+// expectNoAttempt scripts the same lookup finding nothing to verify (no
+// checkout session was ever opened, or the bank declined it).
 func expectNoAttempt(mock sqlmock.Sqlmock, orderID string) {
-	mock.ExpectQuery(regexp.QuoteMeta("FROM payments WHERE order_id = $1")).
+	mock.ExpectQuery(openedAttemptsQuery).
 		WithArgs(orderID).WillReturnRows(sqlmock.NewRows(attemptColumns))
 }
 
@@ -88,18 +92,29 @@ func TestExpirePendingAppliesPaidWhenCallbackWasLost(t *testing.T) {
 	}
 }
 
-func TestExpirePendingCancelsWithoutFlagWhenProviderConfirmsUnpaid(t *testing.T) {
-	for _, status := range []Status{StatusPending, StatusFailed, StatusCancelled} {
-		t.Run(string(status), func(t *testing.T) {
+func TestExpirePendingFollowsProviderAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		bank     Status
+		wantFlag bool
+	}{
+		{StatusFailed, false},
+		{StatusCancelled, false},
+		{StatusPending, true}, // still pending at the bank after the TTL: unconfirmed
+	} {
+		t.Run(string(tc.bank), func(t *testing.T) {
 			m := NewMockProvider("", "tok")
 			svc, mock := newMockService(t, m, &fakeCreator{})
-			ext := openMockSession(t, m, status)
+			ext := openMockSession(t, m, tc.bank)
 
 			expectExpiryScanOrder1(mock)
 			expectAttempt(mock, "order-1", "pay-1", MockProviderName, ext, StatusPending)
 			expectStillExpired(mock, StatusPending)
 			expectCancelUnpaid(mock, StatusPending, orders.NotePaymentExpired)
-			mock.ExpectCommit() // no payment_unverified update in between
+			if tc.wantFlag {
+				mock.ExpectExec(regexp.QuoteMeta("UPDATE orders SET payment_unverified = true")).
+					WithArgs("order-1").WillReturnResult(sqlmock.NewResult(0, 1))
+			}
+			mock.ExpectCommit()
 
 			n, err := svc.ExpirePending(context.Background(), expiryTestTTL)
 
@@ -110,6 +125,38 @@ func TestExpirePendingCancelsWithoutFlagWhenProviderConfirmsUnpaid(t *testing.T)
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// A retry closed attempt pay-1 locally, but the customer paid it on the
+// bank page and the callback was lost; the newer pay-2 was abandoned.
+func TestExpirePendingAppliesPaidEarlierAttempt(t *testing.T) {
+	m := NewMockProvider("", "tok")
+	creator := &fakeCreator{}
+	svc, mock := newMockService(t, m, creator)
+	extPaid := openMockSession(t, m, StatusPaid)
+	extNew := openMockSession(t, m, StatusPending)
+
+	expectExpiryScanOrder1(mock)
+	mock.ExpectQuery(openedAttemptsQuery).WithArgs("order-1").WillReturnRows(sqlmock.NewRows(attemptColumns).
+		AddRow("pay-2", MockProviderName, extNew, "pending", 10.0).
+		AddRow("pay-1", MockProviderName, extPaid, "cancelled", 10.0))
+	expectStillExpired(mock, StatusPending)
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT status, amount FROM payments WHERE id = $1 FOR UPDATE")).
+		WithArgs("pay-1").WillReturnRows(sqlmock.NewRows([]string{"status", "amount"}).AddRow("cancelled", 10.0))
+	expectPaidUpdates(mock, "placed") // also closes pay-2
+	mock.ExpectCommit()
+
+	n, err := svc.ExpirePending(context.Background(), expiryTestTTL)
+
+	if err != nil || n != 0 {
+		t.Fatalf("ExpirePending = %d, %v; want 0 expired (order is paid), nil", n, err)
+	}
+	if len(creator.notified) != 1 {
+		t.Errorf("staff must be told about the paid order, got %v", creator.notified)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -139,8 +186,7 @@ func TestExpirePendingFlagsUnverifiedWhenProviderCannotConfirm(t *testing.T) {
 func TestExpirePendingSkipsOrderWhenAttemptLookupFails(t *testing.T) {
 	svc, mock := newMockService(t, NewMockProvider("", "tok"), &fakeCreator{})
 	expectExpiryScanOrder1(mock)
-	mock.ExpectQuery(regexp.QuoteMeta("FROM payments WHERE order_id = $1")).
-		WithArgs("order-1").WillReturnError(errExpiryDB)
+	mock.ExpectQuery(openedAttemptsQuery).WithArgs("order-1").WillReturnError(errExpiryDB)
 
 	n, err := svc.ExpirePending(context.Background(), expiryTestTTL)
 
@@ -165,23 +211,24 @@ func (p stubStatusProvider) QueryStatus(context.Context, string) (Status, error)
 }
 
 func TestVerifyAttempt(t *testing.T) {
-	pending := func(provider, ext string) *paymentAttempt {
-		return &paymentAttempt{id: "pay-1", provider: provider, externalID: ext, status: StatusPending}
+	opened := func(provider string) *paymentAttempt {
+		return &paymentAttempt{id: "pay-1", provider: provider, externalID: "x", status: StatusPending}
 	}
+	stub := func(st Status, err error) Provider { return stubStatusProvider{NewMockProvider("", "tok"), st, err} }
 	tests := []struct {
 		name     string
 		provider Provider
 		attempt  *paymentAttempt
 		want     expiryVerdict
 	}{
-		{"no payments row", NewMockProvider("", "tok"), nil, verdictUnpaid},
-		{"declined attempt", NewMockProvider("", "tok"), &paymentAttempt{status: StatusFailed, externalID: "x"}, verdictUnpaid},
-		{"session never opened", NewMockProvider("", "tok"), pending(MockProviderName, ""), verdictUnpaid},
-		{"opened with another provider", NewMockProvider("", "tok"), pending(BakaiProviderName, "op-1"), verdictUnknown},
-		{"provider doesn't know the payment", NewMockProvider("", "tok"), pending(MockProviderName, "mock_lost"), verdictUnknown},
-		{"query error", stubStatusProvider{NewMockProvider("", "tok"), "", errors.New("timeout")}, pending(MockProviderName, "x"), verdictUnknown},
-		{"provider says paid", stubStatusProvider{NewMockProvider("", "tok"), StatusPaid, nil}, pending(MockProviderName, "x"), verdictPaid},
-		{"provider says refunded", stubStatusProvider{NewMockProvider("", "tok"), StatusRefunded, nil}, pending(MockProviderName, "x"), verdictUnknown},
+		{"opened with another provider", NewMockProvider("", "tok"), opened(BakaiProviderName), verdictUnknown},
+		{"provider doesn't know the payment", NewMockProvider("", "tok"), opened(MockProviderName), verdictUnknown},
+		{"query error", stub("", errors.New("timeout")), opened(MockProviderName), verdictUnknown},
+		{"provider says paid", stub(StatusPaid, nil), opened(MockProviderName), verdictPaid},
+		{"provider says failed", stub(StatusFailed, nil), opened(MockProviderName), verdictUnpaid},
+		{"provider says cancelled", stub(StatusCancelled, nil), opened(MockProviderName), verdictUnpaid},
+		{"provider says pending", stub(StatusPending, nil), opened(MockProviderName), verdictUnknown},
+		{"provider says refunded", stub(StatusRefunded, nil), opened(MockProviderName), verdictUnknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -190,6 +237,27 @@ func TestVerifyAttempt(t *testing.T) {
 				t.Errorf("verifyAttempt = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestVerifyAttemptsAggregates(t *testing.T) {
+	m := NewMockProvider("", "tok")
+	failed := openMockSession(t, m, StatusFailed)
+	paid := openMockSession(t, m, StatusPaid)
+	svc := &Service{provider: m}
+	attempt := func(id, ext string) paymentAttempt {
+		return paymentAttempt{id: id, provider: MockProviderName, externalID: ext, status: StatusCancelled}
+	}
+
+	if v, a := svc.verifyAttempts(context.Background(), nil); v != verdictUnpaid || a != nil {
+		t.Errorf("no attempts = %v, %v; want unpaid", v, a)
+	}
+	if v, _ := svc.verifyAttempts(context.Background(), []paymentAttempt{attempt("a", failed), attempt("b", "mock_lost")}); v != verdictUnknown {
+		t.Errorf("one unconfirmed attempt = %v, want unknown", v)
+	}
+	v, a := svc.verifyAttempts(context.Background(), []paymentAttempt{attempt("a", "mock_lost"), attempt("b", paid)})
+	if v != verdictPaid || a == nil || a.id != "b" {
+		t.Errorf("a paid attempt = %v, %+v; want paid b", v, a)
 	}
 }
 

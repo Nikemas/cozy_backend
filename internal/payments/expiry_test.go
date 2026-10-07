@@ -22,7 +22,7 @@ func TestExpirePendingCancelsOrderAndReturnsStock(t *testing.T) {
 	// order-1: still abandoned under the lock, no checkout session was
 	// ever opened (no money could be taken) → cancelled, stock back, no
 	// payment_unverified flag.
-	expectAttempt(mock, "order-1", "pay-1", MockProviderName, "", StatusPending)
+	expectNoAttempt(mock, "order-1")
 	mock.ExpectBegin()
 	expectLockOrder(mock, orders.StatusPlaced, StatusPending)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS (SELECT 1 FROM orders o WHERE")).

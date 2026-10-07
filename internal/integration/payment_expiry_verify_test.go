@@ -50,19 +50,41 @@ func TestPaymentExpiryAsksProvider(t *testing.T) {
 		return o, externalID(t, url)
 	}
 
-	// 1. The bank still has it as unpaid → plain cancel, no flag.
-	unpaid, _ := placeAbandoned(pay)
+	// bankSettles records an outcome on the bank's side only: its callback
+	// to us is lost.
+	bankSettles := func(ext string, st payments.Status, amount float64) {
+		t.Helper()
+		h, body, err := bank.SignedCallback(ext, st, amount)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bank.ParseCallback(h, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. The bank says the payment failed → plain cancel, no flag.
+	unpaid, unpaidExt := placeAbandoned(pay)
+	bankSettles(unpaidExt, payments.StatusFailed, 0)
 	// 2. The bank took the money but the callback never arrived.
 	lost, lostExt := placeAbandoned(pay)
-	h, body, err := bank.SignedCallback(lostExt, payments.StatusPaid, lost.TotalAmount)
-	if err != nil {
+	bankSettles(lostExt, payments.StatusPaid, lost.TotalAmount)
+	// 2b. The customer paid the first attempt (callback lost), then
+	// retried and abandoned the second one.
+	retried, retriedExt := placeAbandoned(pay)
+	bankSettles(retriedExt, payments.StatusPaid, retried.TotalAmount)
+	if _, err := pay.RetryPayment(ctx, f.CustomerID, retried.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := bank.ParseCallback(h, body); err != nil { // the bank's side only
+	if _, err := testDB.ExecContext(ctx,
+		`UPDATE payments SET created_at = now() - interval '1 hour' WHERE order_id = $1`, retried.ID); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := pay.ExpirePending(ctx, ttl); err != nil || n != 1 {
 		t.Fatalf("first pass = %d, %v; want only the unpaid order cancelled", n, err)
+	}
+	if st, ps, unv, ref := orderFlags(t, retried.ID); st != "placed" || ps != "paid" || unv || ref {
+		t.Errorf("paid earlier attempt: %s/%s unverified=%v refund=%v, want placed/paid", st, ps, unv, ref)
 	}
 
 	// 3. Opened on a provider that has since forgotten it (restart) → the
@@ -90,9 +112,9 @@ func TestPaymentExpiryAsksProvider(t *testing.T) {
 			t.Errorf("unknown %s: %s unverified=%v refund=%v, want cancelled + payment_unverified", o.OrderNumber, st, unv, ref)
 		}
 	}
-	// Stock: 10 - 4 reserved + 3 returned (unpaid, lateCB, checked).
-	if n := stockQty(t, f.VariantA, f.PointA); n != 9 {
-		t.Errorf("stock = %d, want 9", n)
+	// Stock: 10 - 5 reserved + 3 returned (unpaid, lateCB, checked).
+	if n := stockQty(t, f.VariantA, f.PointA); n != 8 {
+		t.Errorf("stock = %d, want 8", n)
 	}
 
 	// The admin "Проверить оплату" filter condition.

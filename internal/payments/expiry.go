@@ -84,59 +84,82 @@ func (s *Service) ExpirePending(ctx context.Context, ttl time.Duration) (int, er
 }
 
 // statusQueryTimeout bounds one Provider.QueryStatus call of the expiry job.
-const statusQueryTimeout = 10 * time.Second
+const statusQueryTimeout = 5 * time.Second
 
-// expiryVerdict is what the expiry job learnt about an order's latest
-// payment attempt before giving up on it.
+// expiryVerdict is what the expiry job learnt about an order's payment
+// attempts before giving up on it.
 type expiryVerdict int
 
 const (
-	// verdictUnpaid: no money was taken — the provider confirmed it, the
-	// bank declined the card, or no checkout session was ever opened.
+	// verdictUnpaid: no money was taken — the provider confirmed every
+	// opened attempt failed or was cancelled, or none was ever opened.
 	verdictUnpaid expiryVerdict = iota
-	// verdictPaid: the provider reports the payment went through (its
+	// verdictPaid: the provider reports an attempt went through (its
 	// callback never reached us) — the order is paid, not cancelled.
 	verdictPaid
-	// verdictUnknown: the provider can't say (Bakai has no status query,
-	// or the query failed) — cancel, but flag payment_unverified so staff
-	// check the bank statement.
+	// verdictUnknown: the provider can't vouch for some attempt (Bakai has
+	// no status query, the query failed, or the bank still calls it
+	// pending) — cancel, but flag payment_unverified so staff check the
+	// bank statement.
 	verdictUnknown
 )
 
-// paymentAttempt is an order's latest payments row.
+// paymentAttempt is one payments row of an expiring order.
 type paymentAttempt struct {
 	id         string
 	provider   string
-	externalID string // provider_tx_id, "" when no session was opened
+	externalID string // provider_tx_id
 	status     Status
 	amount     float64
 }
 
-const latestAttemptQ = `
-	SELECT id, provider, COALESCE(provider_tx_id, ''), status, amount
-	FROM payments WHERE order_id = $1
-	ORDER BY created_at DESC, id DESC LIMIT 1`
+// openedAttemptsQ lists an order's attempts that reached the bank and
+// whose outcome we never heard from it: still pending, or closed locally
+// ('cancelled' by a retry — the customer may still have paid on that bank
+// page). 'failed' attempts were declined by the bank's own callback.
+const openedAttemptsQ = `
+	SELECT id, provider, provider_tx_id, status, amount
+	FROM payments
+	WHERE order_id = $1 AND provider_tx_id IS NOT NULL AND status IN ('pending', 'cancelled')
+	ORDER BY created_at DESC, id DESC`
 
-// latestAttempt returns orderID's newest payment attempt, nil if none.
-func (s *Service) latestAttempt(ctx context.Context, orderID string) (*paymentAttempt, error) {
-	var a paymentAttempt
-	err := s.db.QueryRowContext(ctx, latestAttemptQ, orderID).
-		Scan(&a.id, &a.provider, &a.externalID, &a.status, &a.amount)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+// openedAttempts returns orderID's attempts to verify, newest first.
+func (s *Service) openedAttempts(ctx context.Context, orderID string) ([]paymentAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, openedAttemptsQ, orderID)
 	if err != nil {
 		return nil, err
 	}
-	return &a, nil
+	defer func() { _ = rows.Close() }()
+	var out []paymentAttempt
+	for rows.Next() {
+		var a paymentAttempt
+		if err := rows.Scan(&a.id, &a.provider, &a.externalID, &a.status, &a.amount); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
-// verifyAttempt asks the provider how attempt a ended. Called outside any
-// transaction: it may go over the network.
-func (s *Service) verifyAttempt(ctx context.Context, a *paymentAttempt) expiryVerdict {
-	if a == nil || a.status != StatusPending || a.externalID == "" {
-		return verdictUnpaid
+// verifyAttempts asks the provider how each attempt ended. A paid one wins
+// (returned so it can be applied); otherwise any attempt the provider
+// can't confirm as failed/cancelled makes the outcome unknown. Called
+// outside any transaction: it goes over the network.
+func (s *Service) verifyAttempts(ctx context.Context, attempts []paymentAttempt) (expiryVerdict, *paymentAttempt) {
+	verdict := verdictUnpaid
+	for i := range attempts {
+		switch s.verifyAttempt(ctx, &attempts[i]) {
+		case verdictPaid:
+			return verdictPaid, &attempts[i]
+		case verdictUnknown:
+			verdict = verdictUnknown
+		}
 	}
+	return verdict, nil
+}
+
+// verifyAttempt asks the provider how attempt a ended.
+func (s *Service) verifyAttempt(ctx context.Context, a *paymentAttempt) expiryVerdict {
 	if a.provider != s.provider.Name() {
 		return verdictUnknown // opened with a provider we no longer run
 	}
@@ -150,26 +173,30 @@ func (s *Service) verifyAttempt(ctx context.Context, a *paymentAttempt) expiryVe
 	switch st {
 	case StatusPaid:
 		return verdictPaid
-	case StatusPending, StatusFailed, StatusCancelled:
+	case StatusFailed, StatusCancelled:
 		return verdictUnpaid
 	default:
+		// Still pending at the bank after the TTL (3-DS, a hold) is not
+		// proof that no money will move.
 		return verdictUnknown
 	}
 }
 
 // expireOne gives up on orderID's abandoned payment. It first asks the
-// provider how the latest attempt ended (verifyAttempt), then re-checks
+// provider how every opened attempt ended (verifyAttempts), then re-checks
 // the order under its row lock (a callback or retry may have got there
 // first) and either applies the "paid" the provider reported, or cancels
 // the order and returns its stock (orders.CancelUnpaidOrderTx) — flagging
 // it payment_unverified when the provider couldn't confirm that no money
-// was taken. Reports whether the order was cancelled.
+// was taken. The provider reports no amount, so a "paid" learnt here is
+// applied for the attempt's own amount: this path trusts the provider's
+// status. Reports whether the order was cancelled.
 func (s *Service) expireOne(ctx context.Context, orderID string, ttl time.Duration) (bool, error) {
-	attempt, err := s.latestAttempt(ctx, orderID)
+	attempts, err := s.openedAttempts(ctx, orderID)
 	if err != nil {
 		return false, err
 	}
-	verdict := s.verifyAttempt(ctx, attempt)
+	verdict, attempt := s.verifyAttempts(ctx, attempts)
 
 	var expired bool
 	var paid CallbackResult

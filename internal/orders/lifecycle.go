@@ -379,13 +379,16 @@ func MarkPaymentUnverifiedTx(ctx context.Context, tx *sql.Tx, orderID string) er
 }
 
 // ClearPaymentUnverifiedTx drops orderID's payment_unverified flag once the
-// provider reports a final outcome for paymentID — only when paymentID is
-// the order's latest attempt, the one the flag is about.
+// provider reports a final outcome for paymentID — only when no other
+// attempt that reached the bank is still unaccounted for (pending, or
+// closed locally by a retry), since the flag covers all of them.
 func ClearPaymentUnverifiedTx(ctx context.Context, tx *sql.Tx, orderID, paymentID string) error {
 	_, err := tx.ExecContext(ctx, `
 		UPDATE orders SET payment_unverified = false, updated_at = now()
 		WHERE id = $1 AND payment_unverified
-		  AND $2 = (SELECT p.id FROM payments p WHERE p.order_id = $1 ORDER BY p.created_at DESC, p.id DESC LIMIT 1)`,
+		  AND NOT EXISTS (SELECT 1 FROM payments p
+		                  WHERE p.order_id = $1 AND p.id <> $2 AND p.provider_tx_id IS NOT NULL
+		                    AND p.status IN ('pending', 'cancelled'))`,
 		orderID, paymentID)
 	return err
 }
