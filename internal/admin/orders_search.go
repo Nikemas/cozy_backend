@@ -18,6 +18,9 @@ import (
 	"github.com/Nikemas/cozy_backend/internal/reports"
 )
 
+// paymentCheckFilter is the ?check= value of the "Проверить оплату" chip.
+const paymentCheckFilter = "payment"
+
 // orderSearchFilter is the resolved (validated) list filter.
 type orderSearchFilter struct {
 	Status  *orders.OrderStatus
@@ -26,6 +29,8 @@ type orderSearchFilter struct {
 	To      *time.Time // exclusive
 	Query   string
 	Page    int
+	// PaymentCheck: only orders flagged payment_unverified.
+	PaymentCheck bool
 }
 
 // ordersListParams is the raw query string state of the list page, kept
@@ -38,6 +43,7 @@ type ordersListParams struct {
 	Point  string
 	Q      string
 	Page   int
+	Check  string // paymentCheckFilter or ""
 }
 
 func parseOrdersListParams(q url.Values) ordersListParams {
@@ -49,6 +55,9 @@ func parseOrdersListParams(q url.Values) ordersListParams {
 		Point:  q.Get("point"),
 		Q:      strings.TrimSpace(q.Get("q")),
 		Page:   parsePositiveInt(q.Get("page"), 1),
+	}
+	if q.Get("check") == paymentCheckFilter {
+		p.Check = paymentCheckFilter
 	}
 	if p.Range == "" {
 		p.Range = "all"
@@ -82,6 +91,9 @@ func (p ordersListParams) URL() string {
 	if p.Q != "" {
 		v.Set("q", p.Q)
 	}
+	if p.Check != "" {
+		v.Set("check", p.Check)
+	}
 	if p.Page > 1 {
 		v.Set("page", strconv.Itoa(p.Page))
 	}
@@ -104,7 +116,7 @@ func validOrderStatus(s string) bool {
 // 500): they are dropped from p and reported in notes instead.
 func resolveOrderFilter(t tr, p *ordersListParams, now time.Time) (orderSearchFilter, []string) {
 	var notes []string
-	f := orderSearchFilter{Query: p.Q, Page: p.Page}
+	f := orderSearchFilter{Query: p.Q, Page: p.Page, PaymentCheck: p.Check == paymentCheckFilter}
 
 	if p.Status != "" {
 		if validOrderStatus(p.Status) {
@@ -200,6 +212,9 @@ func (r *orderListMetaRepo) Search(ctx context.Context, f orderSearchFilter) ([]
 	}
 	if f.PointID != nil {
 		add("o.point_id = $%d", *f.PointID)
+	}
+	if f.PaymentCheck {
+		conds = append(conds, "o.payment_unverified")
 	}
 	if f.From != nil {
 		add("o.created_at >= $%d", *f.From)

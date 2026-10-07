@@ -375,107 +375,130 @@ func (s *Service) HandleCallback(ctx context.Context, providerName string, heade
 		if err != nil {
 			return err
 		}
-		var current Status
-		var amount float64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT status, amount FROM payments WHERE id = $1 FOR UPDATE`, res.PaymentID).Scan(&current, &amount); err != nil {
+		if err := s.applyEventTx(ctx, tx, providerName, order, ev, raw, &res); err != nil {
 			return err
 		}
-		res.Status = current
-
-		apply, conflict := transition(current, ev.Status)
-		if conflict && lateSuccess(current, ev.Status, order) {
-			// "paid" for an attempt we had closed (replaced by a retry) or
-			// seen declined, while the order is still open and unpaid: the
-			// money is in for this order — take it.
-			apply, conflict = true, false
+		if order.PaymentUnverified && ev.Status != StatusPending {
+			// The bank has now told us how the payment ended: the expiry
+			// job's "outcome unknown" flag no longer applies (a late "paid"
+			// has just set refund_required instead).
+			return orders.ClearPaymentUnverifiedTx(ctx, tx, res.OrderID, res.PaymentID)
 		}
-		if conflict {
-			if ev.Status == StatusPaid && isUnpaidFinal(current) {
-				// The bank took the money after we gave up on the payment
-				// (order cancelled/expired, stock returned) or for a second
-				// attempt of an order another attempt already paid: the
-				// customer must be refunded.
-				if _, err := tx.ExecContext(ctx,
-					`UPDATE payments SET raw_webhook = $1, updated_at = now() WHERE id = $2`, []byte(raw), res.PaymentID); err != nil {
-					return err
-				}
-				if err := orders.MarkRefundRequiredTx(ctx, tx, res.OrderID); err != nil {
-					return err
-				}
-				res.RefundRequired = true
-				slog.Error("payments: paid callback for an already failed/cancelled payment — order flagged refund_required",
-					"provider", providerName, "payment", res.PaymentID, "order", res.OrderID, "current", current)
-				return nil
-			}
-			slog.Error("payments: contradictory callback ignored — needs manual review",
-				"provider", providerName, "external_id", ev.ExternalID, "payment", res.PaymentID,
-				"current", current, "reported", ev.Status)
-			return nil
-		}
-		if !apply {
-			return nil
-		}
-		if ev.Status == StatusPaid && toTyiyn(ev.Amount) != toTyiyn(amount) {
-			slog.Error("payments: paid callback amount mismatch",
-				"payment", res.PaymentID, "expected", amount, "reported", ev.Amount)
-			return apperr.BadRequest("amount_mismatch", "сумма платежа не совпадает с суммой заказа")
-		}
-
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE payments SET status = $1, raw_webhook = $2, updated_at = now() WHERE id = $3`,
-			ev.Status, []byte(raw), res.PaymentID); err != nil {
-			return err
-		}
-		if ev.Status == StatusPaid {
-			// A newer attempt may still be open (late success of an
-			// earlier one): close it so it can't be paid a second time.
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE payments SET status = 'cancelled', updated_at = now() WHERE order_id = $1 AND status = 'pending' AND id <> $2`,
-				res.OrderID, res.PaymentID); err != nil {
-				return err
-			}
-		}
-		var orderStatus orders.OrderStatus
-		if err := tx.QueryRowContext(ctx,
-			`UPDATE orders SET payment_status = $1, updated_at = now() WHERE id = $2 RETURNING status`,
-			ev.Status, res.OrderID).Scan(&orderStatus); err != nil {
-			return err
-		}
-		if ev.Status == StatusPaid && orderStatus == orders.StatusCancelled {
-			// The order was cancelled while the customer was paying: the
-			// money arrived for goods we no longer hold. Flag it for refund.
-			if err := orders.MarkRefundRequiredTx(ctx, tx, res.OrderID); err != nil {
-				return err
-			}
-			res.RefundRequired = true
-			slog.Error("payments: payment received for a cancelled order — flagged refund_required",
-				"payment", res.PaymentID, "order", res.OrderID)
-		}
-		if ev.Status == StatusCancelled {
-			// The customer cancelled on the bank page: give the stock back.
-			// A declined card (failed) keeps the order open for a retry.
-			cancelled, err := orders.CancelUnpaidOrderTx(ctx, tx, res.OrderID, orders.NotePaymentCancelled)
-			if err != nil {
-				return err
-			}
-			res.OrderCancelled = cancelled
-		}
-		res.Status = ev.Status
-		res.Applied = true
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if res.Applied && res.Status == StatusPaid && !res.RefundRequired && s.orders != nil {
-		// Now that the money is in, tell staff about the order (cash
-		// orders are announced at creation, online ones only here).
-		if nerr := s.orders.NotifyOrderPaid(context.WithoutCancel(ctx), res.OrderID); nerr != nil {
-			slog.Error("payments: staff notification for paid order failed", "order", res.OrderID, "err", nerr)
+	s.notifyIfPaid(ctx, &res)
+	return &res, nil
+}
+
+// applyEventTx applies ev to payment res.PaymentID of order (already
+// locked FOR UPDATE by the caller) inside tx, filling res. Shared by
+// HandleCallback and the expiry job's provider status check, so a "paid"
+// learnt either way goes through exactly the same rules.
+func (s *Service) applyEventTx(ctx context.Context, tx *sql.Tx, providerName string, order *orders.Order,
+	ev *CallbackEvent, raw []byte, res *CallbackResult) error {
+	var current Status
+	var amount float64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, amount FROM payments WHERE id = $1 FOR UPDATE`, res.PaymentID).Scan(&current, &amount); err != nil {
+		return err
+	}
+	res.Status = current
+
+	apply, conflict := transition(current, ev.Status)
+	if conflict && lateSuccess(current, ev.Status, order) {
+		// "paid" for an attempt we had closed (replaced by a retry) or
+		// seen declined, while the order is still open and unpaid: the
+		// money is in for this order — take it.
+		apply, conflict = true, false
+	}
+	if conflict {
+		if ev.Status == StatusPaid && isUnpaidFinal(current) {
+			// The bank took the money after we gave up on the payment
+			// (order cancelled/expired, stock returned) or for a second
+			// attempt of an order another attempt already paid: the
+			// customer must be refunded.
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE payments SET raw_webhook = $1, updated_at = now() WHERE id = $2`, []byte(raw), res.PaymentID); err != nil {
+				return err
+			}
+			if err := orders.MarkRefundRequiredTx(ctx, tx, res.OrderID); err != nil {
+				return err
+			}
+			res.RefundRequired = true
+			slog.Error("payments: paid callback for an already failed/cancelled payment — order flagged refund_required",
+				"provider", providerName, "payment", res.PaymentID, "order", res.OrderID, "current", current)
+			return nil
+		}
+		slog.Error("payments: contradictory callback ignored — needs manual review",
+			"provider", providerName, "external_id", ev.ExternalID, "payment", res.PaymentID,
+			"current", current, "reported", ev.Status)
+		return nil
+	}
+	if !apply {
+		return nil
+	}
+	if ev.Status == StatusPaid && toTyiyn(ev.Amount) != toTyiyn(amount) {
+		slog.Error("payments: paid callback amount mismatch",
+			"payment", res.PaymentID, "expected", amount, "reported", ev.Amount)
+		return apperr.BadRequest("amount_mismatch", "сумма платежа не совпадает с суммой заказа")
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE payments SET status = $1, raw_webhook = $2, updated_at = now() WHERE id = $3`,
+		ev.Status, []byte(raw), res.PaymentID); err != nil {
+		return err
+	}
+	if ev.Status == StatusPaid {
+		// A newer attempt may still be open (late success of an
+		// earlier one): close it so it can't be paid a second time.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE payments SET status = 'cancelled', updated_at = now() WHERE order_id = $1 AND status = 'pending' AND id <> $2`,
+			res.OrderID, res.PaymentID); err != nil {
+			return err
 		}
 	}
-	return &res, nil
+	var orderStatus orders.OrderStatus
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE orders SET payment_status = $1, updated_at = now() WHERE id = $2 RETURNING status`,
+		ev.Status, res.OrderID).Scan(&orderStatus); err != nil {
+		return err
+	}
+	if ev.Status == StatusPaid && orderStatus == orders.StatusCancelled {
+		// The order was cancelled while the customer was paying: the
+		// money arrived for goods we no longer hold. Flag it for refund.
+		if err := orders.MarkRefundRequiredTx(ctx, tx, res.OrderID); err != nil {
+			return err
+		}
+		res.RefundRequired = true
+		slog.Error("payments: payment received for a cancelled order — flagged refund_required",
+			"payment", res.PaymentID, "order", res.OrderID)
+	}
+	if ev.Status == StatusCancelled {
+		// The customer cancelled on the bank page: give the stock back.
+		// A declined card (failed) keeps the order open for a retry.
+		cancelled, err := orders.CancelUnpaidOrderTx(ctx, tx, res.OrderID, orders.NotePaymentCancelled)
+		if err != nil {
+			return err
+		}
+		res.OrderCancelled = cancelled
+	}
+	res.Status = ev.Status
+	res.Applied = true
+	return nil
+}
+
+// notifyIfPaid tells staff about an online order whose money just came in
+// (cash orders are announced at creation, online ones only once paid).
+func (s *Service) notifyIfPaid(ctx context.Context, res *CallbackResult) {
+	if !res.Applied || res.Status != StatusPaid || res.RefundRequired || s.orders == nil {
+		return
+	}
+	if nerr := s.orders.NotifyOrderPaid(context.WithoutCancel(ctx), res.OrderID); nerr != nil {
+		slog.Error("payments: staff notification for paid order failed", "order", res.OrderID, "err", nerr)
+	}
 }
 
 // Payment is a payments row joined with its order number — what the mock

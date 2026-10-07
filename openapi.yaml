@@ -2181,6 +2181,9 @@ components:
         refund_required:
           type: boolean
           description: "true when money was taken for an order that ended up cancelled (paid then cancelled, or a late `paid` callback after the payment failed/expired) — staff must refund it."
+        payment_unverified:
+          type: boolean
+          description: "true when the pending-payment expiry job cancelled this online order without the payment provider confirming the outcome (Bakai has no status query) — the owner checks the bank statement in admin; a later callback for the payment also clears it."
         comment: { type: string, nullable: true, description: "Customer's note to the store (≤ 500 chars)." }
         items: { type: array, items: { $ref: "#/components/schemas/OrderItem" } }
         status_history:

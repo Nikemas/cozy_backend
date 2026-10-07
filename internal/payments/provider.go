@@ -80,8 +80,10 @@ type Provider interface {
 	// ParseCallback authenticates a callback (signature/token) and parses
 	// it. It must return an *apperr.AppError for a rejected callback.
 	ParseCallback(header http.Header, body []byte) (*CallbackEvent, error)
-	// QueryStatus asks the provider for a payment's current state — for a
-	// future reconciliation job; nothing calls it on the request path yet.
+	// QueryStatus asks the provider for a payment's current state. The
+	// pending-payment expiry job calls it before cancelling an abandoned
+	// order (ExpirePending); an error means "can't tell", and the order is
+	// then cancelled flagged payment_unverified.
 	QueryStatus(ctx context.Context, externalID string) (Status, error)
 }
 

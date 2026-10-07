@@ -19,7 +19,10 @@ func TestExpirePendingCancelsOrderAndReturnsStock(t *testing.T) {
 		WithArgs((30 * time.Minute).Seconds(), expiryBatch).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("order-1").AddRow("order-2"))
 
-	// order-1: still abandoned under the lock → cancelled, stock back.
+	// order-1: still abandoned under the lock, no checkout session was
+	// ever opened (no money could be taken) → cancelled, stock back, no
+	// payment_unverified flag.
+	expectAttempt(mock, "order-1", "pay-1", MockProviderName, "", StatusPending)
 	mock.ExpectBegin()
 	expectLockOrder(mock, orders.StatusPlaced, StatusPending)
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS (SELECT 1 FROM orders o WHERE")).
@@ -29,6 +32,7 @@ func TestExpirePendingCancelsOrderAndReturnsStock(t *testing.T) {
 	mock.ExpectCommit()
 
 	// order-2: paid/retried between the scan and the lock → untouched.
+	expectNoAttempt(mock, "order-2")
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("FROM orders WHERE id = $1 FOR UPDATE")).
 		WithArgs("order-2").WillReturnRows(orderLockRows(orders.StatusPlaced, StatusPaid))

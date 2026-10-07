@@ -20,6 +20,8 @@ var formErrorCodes = []string{
 	"invalid_name", "invalid_city", "invalid_address", "invalid_coordinates", "point_not_found", "point_in_use",
 	// orders.Service.AdminUpdateStatus (order detail / bulk status)
 	"invalid_status_transition", "payment_not_completed", "cancel_forbidden", "forbidden",
+	// orders.Service.ResolvePaymentCheck (order detail, payment check)
+	"payment_check_forbidden", "payment_check_not_needed",
 	// productStore / productOpsStore (product form, bulk actions, stock)
 	"invalid_category_id", "invalid_name_ru", "invalid_name_ky", "invalid_base_price", "invalid_variant",
 	"product_not_found", "variant_in_use", "variant_exists", "invalid_quantity", "invalid_variant_or_point",

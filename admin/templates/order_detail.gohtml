@@ -78,6 +78,26 @@
     <div class="admin-order-detail__sub">{{t "admin.order.refund_text"}}</div>
   </div>
   {{end}}
+  {{if .Data.PaymentUnverified}}
+  <div class="admin-card admin-card--pad admin-order-detail__refund" role="alert">
+    <div class="admin-order-detail__label">{{t "admin.order.payment_check_title"}}</div>
+    <div class="admin-order-detail__sub">{{t "admin.order.payment_check_text"}}</div>
+    {{if .Data.CanCheckPayment}}
+    <div class="admin-order-detail__statusbtns">
+      <form method="post" action="/admin/orders/{{.Data.ID}}/payment-check"
+            data-confirm="{{tf "admin.order.payment_check_arrived_confirm" .Data.Number}}" data-confirm-title="{{t "admin.order.payment_check_title"}}"
+            data-confirm-label="{{t "admin.order.payment_check_arrived"}}">
+        <input type="hidden" name="outcome" value="arrived">
+        <button type="submit" class="admin-btn admin-btn--secondary">{{t "admin.order.payment_check_arrived"}}</button>
+      </form>
+      <form method="post" action="/admin/orders/{{.Data.ID}}/payment-check">
+        <input type="hidden" name="outcome" value="not_arrived">
+        <button type="submit" class="admin-btn admin-btn--secondary">{{t "admin.order.payment_check_not_arrived"}}</button>
+      </form>
+    </div>
+    {{end}}
+  </div>
+  {{end}}
   {{if .Data.History}}
   <div class="admin-card admin-card--pad admin-order-detail__history">
     <div class="admin-order-detail__label">{{t "admin.order.history"}}</div>

@@ -93,7 +93,10 @@ type OrdersListData struct {
 	Points         []PointOptionVM
 	Notes          []string
 	Filtered       bool // any filter besides the defaults is active
-	ResetURL       string
+	// "Проверить оплату" chip: toggles ?check=payment.
+	PaymentCheckURL    string
+	PaymentCheckActive bool
+	ResetURL           string
 
 	Empty      bool
 	CountLabel string
@@ -457,6 +460,14 @@ func (h *handlers) buildOrdersListViewFor(ctx context.Context, list []orders.Ord
 		})
 	}
 
+	checkLink := p
+	checkLink.Page = 1
+	if p.Check == "" {
+		checkLink.Check = paymentCheckFilter
+	} else {
+		checkLink.Check = ""
+	}
+
 	prev, next := p, p
 	prev.Page, next.Page = p.Page-1, p.Page+1
 	return OrdersListData{
@@ -475,8 +486,11 @@ func (h *handlers) buildOrdersListViewFor(ctx context.Context, list []orders.Ord
 		Range:    p.Range,
 		From:     p.From,
 		To:       p.To,
-		Filtered: p.Q != "" || p.Status != "" || p.Point != "" || (p.Range != "" && p.Range != "all"),
+		Filtered: p.Q != "" || p.Status != "" || p.Point != "" || p.Check != "" || (p.Range != "" && p.Range != "all"),
 		ResetURL: "/admin/orders",
+
+		PaymentCheckURL:    checkLink.URL(),
+		PaymentCheckActive: p.Check != "",
 	}
 }
 
@@ -619,6 +633,8 @@ func (h *handlers) buildOrderDetailView(ctx context.Context, o *orders.Order, ro
 		})
 	}
 
+	historyData := buildOrderHistoryData(t, o)
+	historyData.CanCheckPayment = o.PaymentUnverified && role == staff.RoleOwner
 	return OrderDetailData{
 		ID:               o.ID,
 		Number:           o.OrderNumber,
@@ -637,7 +653,7 @@ func (h *handlers) buildOrderDetailView(ctx context.Context, o *orders.Order, ro
 		Items:            items,
 		TotalLabel:       t.Som(o.TotalAmount),
 		StatusButtons:    buildStatusButtons(t, o.Status, role),
-		OrderHistoryData: buildOrderHistoryData(t, o),
+		OrderHistoryData: historyData,
 	}
 }
 

@@ -66,7 +66,7 @@ var ErrNotCancellable = apperr.Conflict("order_not_cancellable",
 // to orders.delivery_zone_id; scalar subqueries rather than a join so the
 // list also works under SELECT ... FOR UPDATE).
 const orderColumns = `id, order_number, customer_id, address_id, point_id, status, payment_method, payment_status,
-	total_amount, delivery_fee, refund_required, comment, created_at, updated_at, delivery_zone_id,
+	total_amount, delivery_fee, refund_required, payment_unverified, comment, created_at, updated_at, delivery_zone_id,
 	(SELECT z.name_ru FROM delivery_zones z WHERE z.id = orders.delivery_zone_id),
 	(SELECT z.name_ky FROM delivery_zones z WHERE z.id = orders.delivery_zone_id)`
 
@@ -366,6 +366,27 @@ func CancelUnpaidOrderTx(ctx context.Context, tx *sql.Tx, orderID, note string) 
 func MarkRefundRequiredTx(ctx context.Context, tx *sql.Tx, orderID string) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE orders SET refund_required = true, updated_at = now() WHERE id = $1`, orderID)
+	return err
+}
+
+// MarkPaymentUnverifiedTx flags orderID as cancelled without the payment
+// provider confirming the outcome of its online payment: the bank may
+// still have taken the money, so staff check the statement (ResolvePaymentCheck).
+func MarkPaymentUnverifiedTx(ctx context.Context, tx *sql.Tx, orderID string) error {
+	_, err := tx.ExecContext(ctx,
+		`UPDATE orders SET payment_unverified = true, updated_at = now() WHERE id = $1`, orderID)
+	return err
+}
+
+// ClearPaymentUnverifiedTx drops orderID's payment_unverified flag once the
+// provider reports a final outcome for paymentID — only when paymentID is
+// the order's latest attempt, the one the flag is about.
+func ClearPaymentUnverifiedTx(ctx context.Context, tx *sql.Tx, orderID, paymentID string) error {
+	_, err := tx.ExecContext(ctx, `
+		UPDATE orders SET payment_unverified = false, updated_at = now()
+		WHERE id = $1 AND payment_unverified
+		  AND $2 = (SELECT p.id FROM payments p WHERE p.order_id = $1 ORDER BY p.created_at DESC, p.id DESC LIMIT 1)`,
+		orderID, paymentID)
 	return err
 }
 

@@ -64,9 +64,13 @@ type Order struct {
 	DeliveryZone *OrderDeliveryZone `json:"delivery_zone"`
 	// RefundRequired: money was taken for an order that ended up cancelled
 	// — staff must refund it through the bank.
-	RefundRequired bool        `json:"refund_required"`
-	Comment        *string     `json:"comment,omitempty"`
-	Items          []OrderItem `json:"items"`
+	RefundRequired bool `json:"refund_required"`
+	// PaymentUnverified: the expiry job cancelled this unpaid online order
+	// without the provider confirming the payment failed — staff must check
+	// the bank statement (see payments.ExpirePending).
+	PaymentUnverified bool        `json:"payment_unverified"`
+	Comment           *string     `json:"comment,omitempty"`
+	Items             []OrderItem `json:"items"`
 	// History is the status-change log; only admin reads fill it.
 	History   []StatusChange `json:"status_history,omitempty"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -611,7 +615,7 @@ func scanOrderRow(row rowScanner, o *Order) error {
 	var zoneID, zoneRu, zoneKy sql.NullString
 	if err := row.Scan(&o.ID, &o.OrderNumber, &o.CustomerID, &o.AddressID, &o.PointID,
 		&o.Status, &o.PaymentMethod, &o.PaymentStatus, &o.TotalAmount, &o.DeliveryFee, &o.RefundRequired,
-		&o.Comment, &o.CreatedAt, &o.UpdatedAt, &zoneID, &zoneRu, &zoneKy); err != nil {
+		&o.PaymentUnverified, &o.Comment, &o.CreatedAt, &o.UpdatedAt, &zoneID, &zoneRu, &zoneKy); err != nil {
 		return err
 	}
 	o.DeliveryZone = nil

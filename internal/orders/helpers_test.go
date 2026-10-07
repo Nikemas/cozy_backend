@@ -21,7 +21,7 @@ const (
 
 // orderColumnNames matches orderColumns (the scanOrderRow column list).
 var orderColumnNames = []string{"id", "order_number", "customer_id", "address_id", "point_id", "status", "payment_method",
-	"payment_status", "total_amount", "delivery_fee", "refund_required", "comment", "created_at", "updated_at",
+	"payment_status", "total_amount", "delivery_fee", "refund_required", "payment_unverified", "comment", "created_at", "updated_at",
 	"delivery_zone_id", "zone_name_ru", "zone_name_ky"}
 
 var variantColumns = []string{"id", "product_id", "size", "color", "price_override", "name_ru", "base_price", "is_active"}
@@ -34,13 +34,13 @@ type orderRow struct {
 	method               PaymentMethod
 	payment              any // nil or string
 	total, fee           float64
-	refund               bool
+	refund, unverified   bool
 }
 
 func (r orderRow) rows() *sqlmock.Rows {
 	now := time.Now()
 	return sqlmock.NewRows(orderColumnNames).AddRow(r.id, r.number, r.customer, r.address, r.point,
-		string(r.status), string(r.method), r.payment, r.total, r.fee, r.refund, nil, now, now, nil, nil, nil)
+		string(r.status), string(r.method), r.payment, r.total, r.fee, r.refund, r.unverified, nil, now, now, nil, nil, nil)
 }
 
 func codOrder(status OrderStatus) orderRow {

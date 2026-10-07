@@ -139,11 +139,17 @@ func newMockService(t *testing.T, p Provider, creator OnlineOrderCreator) (*Serv
 // orderLockRows is an orders row as orders.LockOrderTx / CancelUnpaidOrderTx
 // scan it.
 func orderLockRows(status orders.OrderStatus, payment Status) *sqlmock.Rows {
+	return orderLockRowsFlagged(status, payment, false)
+}
+
+// orderLockRowsFlagged is orderLockRows with orders.payment_unverified set
+// to unverified.
+func orderLockRowsFlagged(status orders.OrderStatus, payment Status, unverified bool) *sqlmock.Rows {
 	now := time.Now()
 	return sqlmock.NewRows([]string{"id", "order_number", "customer_id", "address_id", "point_id", "status", "payment_method",
-		"payment_status", "total_amount", "delivery_fee", "refund_required", "comment", "created_at", "updated_at",
+		"payment_status", "total_amount", "delivery_fee", "refund_required", "payment_unverified", "comment", "created_at", "updated_at",
 		"delivery_zone_id", "zone_ru", "zone_ky"}).
-		AddRow("order-1", "COZY-1", "cust-1", nil, "point-1", string(status), "online_card", string(payment), 10.0, 0.0, false, nil, now, now,
+		AddRow("order-1", "COZY-1", "cust-1", nil, "point-1", string(status), "online_card", string(payment), 10.0, 0.0, false, unverified, nil, now, now,
 			nil, nil, nil)
 }
 

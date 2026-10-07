@@ -11,6 +11,11 @@ type OrderHistoryData struct {
 	History          []OrderHistoryRowView
 	DeliveryFeeLabel string // "" when the order has no delivery fee
 	RefundRequired   bool
+	// PaymentUnverified: expired without the bank confirming the payment —
+	// check the statement (orders_payment_check.go). CanCheckPayment shows
+	// the owner's two outcome buttons.
+	PaymentUnverified bool
+	CanCheckPayment   bool
 }
 
 // OrderHistoryRowView is one order_status_history row as shown in admin.
@@ -35,7 +40,7 @@ func orderZoneName(t tr, z *orders.OrderDeliveryZone) string {
 }
 
 func buildOrderHistoryData(t tr, o *orders.Order) OrderHistoryData {
-	d := OrderHistoryData{RefundRequired: o.RefundRequired}
+	d := OrderHistoryData{RefundRequired: o.RefundRequired, PaymentUnverified: o.PaymentUnverified}
 	if o.DeliveryFee > 0 {
 		d.DeliveryFeeLabel = t.Som(o.DeliveryFee)
 	}

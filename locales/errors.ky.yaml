@@ -239,3 +239,7 @@ import.sku_without_variant: SKU өлчөмү жана түсү жок көрсө
 import.stock_without_variant: калдык өлчөмү жана түсү жок көрсөтүлгөн
 import.variant_needs_size_and_color: "вариация үчүн эки талаа тең керек: өлчөм жана түс"
 import.variant_price: "вариациянын баасы: {reason}"
+
+# fix/payment-expiry-verify
+err.payment_check_not_needed: бул буйрутманын төлөмү мурунтан текшерилген
+err.payment_check_forbidden: төлөмдү ээси гана текшере алат

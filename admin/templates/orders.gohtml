@@ -62,6 +62,7 @@ function ordersRangeChanged(sel) {
     {{range .Data.StatusChips}}
     <a href="{{.URL}}" class="admin-chip-btn {{.Class}}{{if .Active}} active{{end}}"{{if .Active}} aria-current="true"{{end}}>{{.Label}}{{if .Count}} <span class="admin-chip-btn__count">{{.Count}}</span>{{end}}</a>
     {{end}}
+    <a href="{{.Data.PaymentCheckURL}}" class="admin-chip-btn{{if .Data.PaymentCheckActive}} active{{end}}" aria-pressed="{{if .Data.PaymentCheckActive}}true{{else}}false{{end}}">{{t "admin.orders.filter_payment_check"}}</a>
   </div>
 </div>
 

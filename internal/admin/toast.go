@@ -147,6 +147,11 @@ var adminToasts = map[string]toastRenderer{
 	"cancel_forbidden":     fixedToast("admin.apperr.cancel_forbidden"),
 	"invalid_category":     fixedToast("admin.apperr.invalid_category_id"),
 	"status_change_failed": fixedToast("admin.order.status_change_failed"),
+	// orders_payment_check.go
+	"payment_check_done":      fixedToast("admin.order.payment_check_toast_done"),
+	"payment_check_refund":    fixedToast("admin.order.payment_check_toast_refund"),
+	"payment_check_failed":    fixedToast("admin.order.payment_check_toast_failed"),
+	"payment_check_forbidden": fixedToast("admin.apperr.payment_check_forbidden"),
 	"bulk_too_many": func(t tr, _ flash) string {
 		return t.F("admin.bulk.too_many", maxBulkItems)
 	},

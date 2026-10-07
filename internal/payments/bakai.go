@@ -254,8 +254,10 @@ func (b *BakaiProvider) ParseCallback(header http.Header, body []byte) (*Callbac
 }
 
 // QueryStatus: Bakai's OpenBanking API documents no "get payment status"
-// endpoint, only the webhook push — the pending-expiry job is the only
-// reconciliation available until the bank adds one.
+// endpoint, only the webhook push, so this always fails and the expiry job
+// cancels an abandoned Bakai order flagged payment_unverified for the owner
+// to check against the statement. (Business Banking's PayLink/GetLinkInfo
+// has the status, but needs an interactive OTP/Rutoken login.)
 func (b *BakaiProvider) QueryStatus(context.Context, string) (Status, error) {
 	return "", ErrNotConfigured
 }

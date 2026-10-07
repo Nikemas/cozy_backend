@@ -729,3 +729,16 @@ admin.import.needs_js: "Импорттоо JavaScript күйгүзүлгөндө
 admin.import.err_rate_limited: "Текшерүү жана импорттоо өтө көп болуп кетти — бир мүнөт күтүп, кайра аракет кылыңыз."
 admin.import.err_busy: "Азыр башка текшерүүлөр же импорттор жүрүп жатат — бир нече секунд күтүп, кайра аракет кылыңыз."
 admin.import.summary_line: "%s: %s %d, %s %d · %s: %s %d, %s %d · %s: %d, %s %d, %s %d"
+
+# fix/payment-expiry-verify: online payment expired without the bank confirming it
+admin.order.payment_check_title: Төлөмдү көчүрмө боюнча текшериңиз
+admin.order.payment_check_text: "Буйрутма жокко чыгарылды: онлайн төлөм убагында ырасталган жок, ал эми банк анын жыйынтыгын билдирген жок. Төлөмдү буйрутманын номери боюнча Bakai көчүрмөсүнөн табыңыз. Эгер акча келген болсо, аны сатып алуучуга кайтарыңыз."
+admin.order.payment_check_arrived: Акча келди
+admin.order.payment_check_not_arrived: Төлөм болгон жок
+admin.order.payment_check_arrived_confirm: "%s буйрутмасы үчүн акча келди деп белгилейсизби? Буйрутма жокко чыгарылган бойдон калат жана «Акчаны кайтаруу керек» деген белги алат."
+admin.order.payment_check_toast_done: Төлөм текшерилди
+admin.order.payment_check_toast_refund: "Белгиленди: акчаны кайтаруу керек"
+admin.order.payment_check_toast_failed: Төлөмдү текшерүүнү сактоо мүмкүн болбоду
+admin.apperr.payment_check_forbidden: Төлөмдү ээси гана текшере алат
+admin.apperr.payment_check_not_needed: Бул буйрутманын төлөмү мурунтан текшерилген
+admin.orders.filter_payment_check: Төлөмдү текшерүү

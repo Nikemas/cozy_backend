@@ -243,7 +243,7 @@ func TestScanOrderRowFillsDeliveryZone(t *testing.T) {
 	svc, mock := newMockService(t)
 	r := codOrder(StatusPlaced)
 	rows := sqlmock.NewRows(orderColumnNames).AddRow(r.id, r.number, r.customer, "addr-1", r.point,
-		string(r.status), string(r.method), nil, 5350.0, 350.0, false, nil, time.Now(), time.Now(),
+		string(r.status), string(r.method), nil, 5350.0, 350.0, false, false, nil, time.Now(), time.Now(),
 		testZone, "Бишкек", "Бишкек ш.")
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT id, order_number")).WillReturnRows(rows)
 	expectNoItems(mock)

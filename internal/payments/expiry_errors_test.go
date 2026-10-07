@@ -59,16 +59,19 @@ func TestExpirePendingSkipsBadRowsAndContinues(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("gone").AddRow("lock-fails").AddRow("exists-fails").AddRow("cancel-fails"))
 
 	// gone: deleted between scan and lock → silently skipped.
+	expectNoAttempt(mock, "gone")
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("FOR UPDATE")).WithArgs("gone").WillReturnError(sql.ErrNoRows)
 	mock.ExpectCommit()
 
 	// lock-fails: a real DB error → logged, rolled back, batch continues.
+	expectNoAttempt(mock, "lock-fails")
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("FOR UPDATE")).WithArgs("lock-fails").WillReturnError(errExpiryDB)
 	mock.ExpectRollback()
 
 	// exists-fails: the re-check query errors.
+	expectNoAttempt(mock, "exists-fails")
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("FOR UPDATE")).WithArgs("exists-fails").
 		WillReturnRows(orderLockRows(orders.StatusPlaced, StatusPending))
@@ -76,6 +79,7 @@ func TestExpirePendingSkipsBadRowsAndContinues(t *testing.T) {
 	mock.ExpectRollback()
 
 	// cancel-fails: still abandoned, but cancelling errors.
+	expectNoAttempt(mock, "cancel-fails")
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("FOR UPDATE")).WithArgs("cancel-fails").
 		WillReturnRows(orderLockRows(orders.StatusPlaced, StatusPending))

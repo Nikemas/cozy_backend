@@ -730,3 +730,16 @@ admin.import.needs_js: "Импорт работает только с включ
 admin.import.err_rate_limited: "Слишком много проверок и импортов подряд — подождите минуту и попробуйте снова."
 admin.import.err_busy: "Сейчас уже идут другие проверки или импорты — подождите несколько секунд и попробуйте снова."
 admin.import.summary_line: "%s: %s %d, %s %d · %s: %s %d, %s %d · %s: %d, %s %d, %s %d"
+
+# fix/payment-expiry-verify: online payment expired without the bank confirming it
+admin.order.payment_check_title: Проверьте оплату по выписке
+admin.order.payment_check_text: "Заказ отменён: онлайн-оплата не подтвердилась вовремя, а банк не сообщил, чем она закончилась. Найдите платёж по номеру заказа в выписке Bakai. Если деньги пришли — верните их покупателю."
+admin.order.payment_check_arrived: Деньги пришли
+admin.order.payment_check_not_arrived: Оплаты не было
+admin.order.payment_check_arrived_confirm: Отметить, что деньги за заказ %s пришли? Заказ останется отменённым и получит пометку «Нужен возврат денег».
+admin.order.payment_check_toast_done: Оплата проверена
+admin.order.payment_check_toast_refund: "Отмечено: нужен возврат денег"
+admin.order.payment_check_toast_failed: Не удалось сохранить проверку оплаты
+admin.apperr.payment_check_forbidden: Проверить оплату может только владелец
+admin.apperr.payment_check_not_needed: Оплата этого заказа уже проверена
+admin.orders.filter_payment_check: Проверить оплату

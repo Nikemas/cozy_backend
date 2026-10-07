@@ -113,6 +113,9 @@ func RegisterRoutes(mux *http.ServeMux, db *sql.DB, staffSvc *staff.Service, med
 	mux.HandleFunc("POST /admin/orders/{id}/status", anyRole(h.orderStatusUpdate))
 	// fix/admin-ops: bulk status change from the list (same RBAC per order).
 	mux.HandleFunc("POST /admin/orders/bulk-status", anyRole(h.orderBulkStatus))
+	// fix/payment-expiry-verify: owner checks an expired, unconfirmed online
+	// payment against the bank statement (orders_payment_check.go).
+	mux.HandleFunc("POST /admin/orders/{id}/payment-check", ownerOnly(h.orderPaymentCheck))
 
 	// Остатки: one point's stock, editable. point_staff is pinned to its
 	// own point — see stock_page.go.
