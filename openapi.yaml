@@ -368,6 +368,31 @@ paths:
           description: "`product_not_found` — missing or inactive (identical response either way)."
           content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
 
+  /api/v1/products/{id}/related:
+    get:
+      tags: [Catalog]
+      summary: «Может понравиться» — related products
+      description: |
+        The block under a product, the same rule as the website's product
+        page: products of the same category first, topped up with popular
+        ones, without the product itself, at most 6. Bare array of
+        `GET /api/v1/products` list items. Public, cached like the other
+        product endpoints.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Up to 6 products (may be empty).
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/ProductListItem" } }
+        "404":
+          description: "`product_not_found` — missing or inactive."
+          content: { application/json: { schema: { $ref: "#/components/schemas/ErrorResponse" } } }
+
   # -------------------------------------------------------- Customer API ---
   /api/v1/favorites:
     get:
@@ -946,6 +971,51 @@ paths:
         "200":
           description: Cart lines, enriched with the variant/product details needed to render a cart screen from this one response.
           content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CartLine" } } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /api/v1/cart/summary:
+    get:
+      tags: [Customer]
+      summary: Cart totals and delivery price
+      description: |
+        The customer's cart priced by the server with the same rules as
+        `POST /api/v1/orders` (and the website's cart/checkout), so a client
+        shows these numbers instead of computing them. `delivery_fee` is the
+        cheapest delivery for this cart: the flat `DELIVERY_FEE_SOM` while
+        no zone is active, else the lowest zone fee (a zone's fee is 0 once
+        `items_total` ≥ its `free_from`). `delivery_fee_from` is true when
+        zones charge different fees — show it as «от …» until a zone is
+        picked. `zones` prices every active zone (same ids and order as
+        `GET /api/v1/delivery-zones`); empty when zones are off or the cart
+        is empty. Self-pickup pays `items_total`. Unavailable lines (see
+        `GET /api/v1/cart`) are still counted; `has_unavailable` flags that
+        checkout would reject the cart as is. Re-fetch after every cart
+        change. `Cache-Control: no-store`.
+      security: [{ customerBearerAuth: [] }]
+      responses:
+        "200":
+          description: Priced cart.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items_total, item_count, has_unavailable, delivery_fee, delivery_fee_from, total, zones]
+                properties:
+                  items_total: { type: number, format: double, example: 5400, description: "Sum of price × quantity, delivery excluded." }
+                  item_count: { type: integer, example: 3, description: "Pairs (sum of quantities)." }
+                  has_unavailable: { type: boolean, description: "Some line has available=false." }
+                  delivery_fee: { type: number, format: double, example: 150, description: "Cheapest delivery for this cart; 0 for an empty cart." }
+                  delivery_fee_from: { type: boolean, description: "Zones charge different fees for this cart (delivery_fee is a lower bound)." }
+                  total: { type: number, format: double, example: 5550, description: "items_total + delivery_fee." }
+                  zones:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, fee, total]
+                      properties:
+                        id: { type: string, format: uuid }
+                        fee: { type: number, format: double, description: "What this cart pays for delivery to the zone (free_from applied)." }
+                        total: { type: number, format: double, description: "items_total + fee." }
         "401": { $ref: "#/components/responses/Unauthorized" }
 
   /api/v1/cart/{variantId}:

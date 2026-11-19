@@ -79,9 +79,11 @@ func RegisterOrderRoutes(mux *http.ServeMux, db *sql.DB, authSvc *auth.Service, 
 	mux.Handle("POST /api/v1/orders/{id}/pay/qr", requireCustomer(apperr.Wrap(payOrderQRHandler(checkout))))
 
 	// Public: the checkout's delivery-zone picker (no auth needed).
-	mux.Handle("GET /api/v1/delivery-zones", apperr.Wrap(listDeliveryZonesHandler(orders.NewDeliveryZoneRepo(db))))
+	zoneRepo := orders.NewDeliveryZoneRepo(db)
+	mux.Handle("GET /api/v1/delivery-zones", apperr.Wrap(listDeliveryZonesHandler(zoneRepo)))
 
 	mux.Handle("GET /api/v1/cart", requireCustomer(apperr.Wrap(listCartHandler(cartRepo, images, cfg))))
+	mux.Handle("GET /api/v1/cart/summary", requireCustomer(apperr.Wrap(cartSummaryHandler(cartRepo, zoneRepo, currentFlatDeliveryFee))))
 	mux.Handle("POST /api/v1/cart/{variantId}", requireCustomer(apperr.Wrap(addCartItemHandler(cartRepo))))
 	mux.Handle("PUT /api/v1/cart/{variantId}", requireCustomer(apperr.Wrap(updateCartItemHandler(cartRepo))))
 	mux.Handle("DELETE /api/v1/cart/{variantId}", requireCustomer(apperr.Wrap(removeCartItemHandler(cartRepo))))

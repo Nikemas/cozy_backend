@@ -137,6 +137,8 @@ func RegisterCatalogRoutes(mux *http.ServeMux, db *sql.DB, cfg *config.Config) {
 		}
 		return writeLocalizedJSON(w, http.StatusOK, details[0])
 	})))
+
+	mux.Handle("GET /api/v1/products/{id}/related", productCache(apperr.Wrap(relatedProductsHandler(products, images, cfg))))
 }
 
 // photoURL builds a direct (non-presigned) URL to objectKey in the

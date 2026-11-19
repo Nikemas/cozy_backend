@@ -173,21 +173,16 @@ func (h *handlers) buildCartPageData(ctx context.Context, customerID string) (*C
 }
 
 // applyZoneDelivery replaces the flat delivery fee with the cheapest
-// active zone's fee for this cart (flagged DeliveryFrom when zones differ).
-// No zones: the flat fee stays.
+// active zone's fee for this cart (flagged DeliveryFrom when zones differ),
+// via orders.QuoteDelivery — the same pricing GET /api/v1/cart/summary
+// gives the mobile app. No zones: the flat fee stays.
 func applyZoneDelivery(page *CartPageData, zones []orders.DeliveryZone) {
 	if len(zones) == 0 || len(page.Lines) == 0 {
 		return
 	}
-	minFee, maxFee := zones[0].FeeFor(page.ItemsTotal), zones[0].FeeFor(page.ItemsTotal)
-	for _, z := range zones[1:] {
-		f := z.FeeFor(page.ItemsTotal)
-		minFee = min(minFee, f)
-		maxFee = max(maxFee, f)
-	}
-	page.DeliveryFee = minFee
-	page.GrandTotal = page.ItemsTotal + minFee
-	page.DeliveryFrom = minFee != maxFee
+	d := orders.QuoteDelivery(page.ItemsTotal, zones, page.DeliveryFee)
+	page.DeliveryFee, page.DeliveryFrom = d.Fee, d.From
+	page.GrandTotal = page.ItemsTotal + d.Fee
 }
 
 // cartPageFromLines is buildCartPageData's pure part (unit-tested).
