@@ -65,7 +65,13 @@ func RegisterCatalogRoutes(mux *http.ServeMux, db *sql.DB, cfg *config.Config) {
 			if err != nil {
 				return err
 			}
-			filter.CategoryID = id
+			tree, err := categories.Tree(r.Context())
+			if err != nil {
+				return err
+			}
+			// A parent category («Мужское») lists its subcategories'
+			// products — top-level categories usually hold none themselves.
+			filter.CategoryIDs = catalog.SubtreeIDs(tree, id)
 		}
 
 		items, total, err := products.List(r.Context(), filter)

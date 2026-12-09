@@ -17,7 +17,17 @@ const (
 	listTestCategoryID = "11111111-1111-1111-1111-111111111111"
 	listTestProductA   = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	listTestProductB   = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	listTestSubcatID   = "22222222-2222-2222-2222-222222222222"
 )
+
+// expectListCategoryTree mocks the category tree the list handler loads to
+// widen a category filter to its subtree: listTestCategoryID with one child.
+func expectListCategoryTree(m sqlmock.Sqlmock) {
+	m.ExpectQuery(`FROM categories\s+ORDER BY sort_order`).WillReturnRows(
+		sqlmock.NewRows([]string{"id", "parent_id", "name_ru", "name_ky", "slug", "sort_order", "image_key"}).
+			AddRow(listTestCategoryID, nil, "Кроссовки", "Кроссовки", "sneakers", 0, nil).
+			AddRow(listTestSubcatID, listTestCategoryID, "Беговые", "Беговые", "running", 0, nil))
+}
 
 var productListColumns = []string{
 	"id", "category_id", "name_ru", "name_ky", "description_ru", "description_ky",
@@ -48,7 +58,10 @@ func TestProductListResolvesCategorySlugAndAttachesPrimaryPhoto(t *testing.T) {
 
 	mock.ExpectQuery(`SELECT id FROM categories WHERE slug = \$1`).WithArgs("sneakers").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(listTestCategoryID))
-	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM products`).
+	expectListCategoryTree(mock)
+	// A parent category also matches its subcategories' products.
+	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM products.*category_id = ANY\(\$1\)`).
+		WithArgs([]string{listTestCategoryID, listTestSubcatID}).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 	mock.ExpectQuery(`SELECT id, category_id, name_ru`).
 		WillReturnRows(sqlmock.NewRows(productListColumns).
@@ -117,6 +130,14 @@ func TestProductListErrors(t *testing.T) {
 			status: http.StatusNotFound,
 		},
 		{
+			name:  "category tree failure",
+			query: "?category=" + listTestCategoryID,
+			setup: func(m sqlmock.Sqlmock) {
+				m.ExpectQuery(`FROM categories\s+ORDER BY sort_order`).WillReturnError(dbErr)
+			},
+			status: http.StatusInternalServerError,
+		},
+		{
 			name:  "count query failure",
 			query: "",
 			setup: func(m sqlmock.Sqlmock) {
@@ -129,6 +150,7 @@ func TestProductListErrors(t *testing.T) {
 			query: "?category=" + listTestCategoryID,
 			setup: func(m sqlmock.Sqlmock) {
 				now := time.Now()
+				expectListCategoryTree(m)
 				m.ExpectQuery(`SELECT COUNT\(\*\) FROM products`).
 					WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 				m.ExpectQuery(`SELECT id, category_id, name_ru`).
